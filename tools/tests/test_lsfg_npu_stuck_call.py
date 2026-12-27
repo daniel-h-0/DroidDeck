@@ -16,7 +16,7 @@ import unittest
 NPU = Path(__file__).resolve().parents[2] / 'app/src/main/cpp/framegen/lsfg/npu'
 SOURCES = ('lsfg_npu_local.c', 'lsfg_npu_engine.c', 'lsfg_npu_rpc.c', 'lsfg_npu_client.c', 'lsfg_npu_pipe.c',
            'lsfg_npu_params_fit.c', 'lsfg_npu_params_l4.c', 'lsfg_npu_params_model.c', 'lsfg_npu_params_pack.c',
-           'lsfg_npu_params_spv.c')
+           'lsfg_npu_params_spv.c', 'lsfg_npu_vtcm.c')
 STUCK_MS = 300   # the watchdog's limit in this build (the app's is seconds)
 OPEN_STUCK_MS = 2000   # how long an open under way holds a due kill off in this build
 HELLO_TIMEOUT_MS = 4000

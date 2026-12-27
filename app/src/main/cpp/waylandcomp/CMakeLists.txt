@@ -96,6 +96,7 @@ if (TARGET dxbc AND EXISTS ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_engine.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/npu/lsfg_npu_params_spv.c
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/npu/lsfg_npu_pipe.c
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/npu/lsfg_npu_rpc.c
+            ${DROIDDECK_FRAMEGEN_LSFG_DIR}/npu/lsfg_npu_vtcm.c
             ${DROIDDECK_FRAMEGEN_DDFG_DIR}/framegen.cpp
             ${DROIDDECK_FRAMEGEN_DDFG_DIR}/ddfg_vkd.cpp
             ${DROIDDECK_FRAMEGEN_DDFG_DIR}/ddfg_engine.cpp
