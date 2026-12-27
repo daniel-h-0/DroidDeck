@@ -66,6 +66,7 @@
     <string name="lsfg_npu_failed">NPU motoru başlatılamadı</string>
     <string name="lsfg_npu_lower_flow">NPU ile kare oluşturmak için yeterli bellek yok. Akış ölçeğini %%%1$d düzeyine düşürmeyi deneyin. Gereken bellek miktarı değişmeyebilir.</string>
     <string name="lsfg_npu_lower_resolution">NPU ile kare oluşturmak için yeterli bellek yok. Oyunun çözünürlüğünü düşürmeyi deneyin.</string>
+    <string name="lsfg_npu_flow_room">Bu oyunun çözünürlüğünde NPU belleği %%%1$d akış ölçeğine yetiyor. Daha yüksek ayarlar bu değerle çalışır.</string>
     <string name="lsfg_npu_hud_hold_title">HUD sabitleme (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">NPU üzerindeki BacterIA sinir ağı modelini kullanarak sabit HUD öğelerini bozulmadan korur.</string>
     <string name="lsfg_flow_scale">Akış ölçeği %%%1$d</string>

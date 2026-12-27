@@ -66,6 +66,7 @@
     <string name="lsfg_npu_failed">Az NPU-motor nem indult el</string>
     <string name="lsfg_npu_lower_flow">Nincs elég memória az NPU-s képkockageneráláshoz. Próbáld az áramlási léptéket %1$d%%-ra csökkenteni. A memóriaigény ettől még változatlan maradhat.</string>
     <string name="lsfg_npu_lower_resolution">Nincs elég memória az NPU-s képkockageneráláshoz. Próbáld csökkenteni a játék felbontását.</string>
+    <string name="lsfg_npu_flow_room">A játék felbontásánál az NPU memóriája %1$d%%-os áramlási léptékhez elég. A magasabb beállítások is ezzel az értékkel futnak.</string>
     <string name="lsfg_npu_hud_hold_title">HUD rögzítése (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Megvédi a statikus HUD-elemeket a torzulástól az NPU-n futó BacterIA neurális modellel.</string>
     <string name="lsfg_flow_scale">Áramlási lépték %1$d%%</string>

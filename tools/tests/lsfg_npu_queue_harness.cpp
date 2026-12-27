@@ -24,6 +24,7 @@
 extern "C" {
 #include "npu/lsfg_npu_engine.h"
 #include "npu/lsfg_npu_local.h"
+#include "npu/lsfg_npu_vtcm.h"
 }
 
 using namespace lsfg;
@@ -201,11 +202,21 @@ static std::atomic<int> t2Maps{0}, t2Unmaps{0}, t2Runs{0}, nextT2Slot{1};
 static std::atomic<int> bacT1Calls{0}, bacT1Resets{0}, t2LastFlags{0}, t2FlagsSeen{0};
 static std::vector<uint32_t> numbers;   // the frames' numbers as the service was told them
 static uint32_t history;
+static int dspContexts, roomsAsked;   // the DSP a probe meets (no VTCM: none)
+static int64_t dspVtcm;
 extern "C" {
 void lsfg_npu_local_config_init(lsfg_npu_local_config* c) { std::memset(c, 0, sizeof *c); }
 int lsfg_npu_local_probe(const lsfg_npu_local_config*, lsfg_npu_local_status* s) {
     std::memset(s, 0, sizeof *s);
+    s->have_dsp = dspVtcm != 0;
+    s->dsp.hvx128 = dspContexts;
+    s->dsp.vtcm_bytes = dspVtcm;
     return s->state = LSFG_NPU_LOCAL_OK;
+}
+int lsfg_npu_local_flow_fits(const lsfg_npu_local_status* st, uint32_t model, uint32_t w, uint32_t h, uint32_t* ow, uint32_t* oh) {
+    roomsAsked++;
+    lsfg_npu_vtcm_largest(model, w, h, st->dsp.hvx128, st->dsp.vtcm_bytes, ow, oh);
+    return lsfg_npu_vtcm_workers(model, w, h, st->dsp.hvx128, st->dsp.vtcm_bytes) > 0;
 }
 int lsfg_npu_local_check_dll(const lsfg_npu_local_config*, char*, size_t) { return 0; }   // every Lossless.dll is refused
 int lsfg_npu_local_check_dll_l4(const lsfg_npu_local_config*, char*, size_t) { return 1; }
@@ -777,6 +788,44 @@ static void fit() {
     for (int i = 0; i < 50; i++) images += host.fitRefresh(2, refresh / 50.0f) + 1;
     assert(images >= 115);
     assert(host.fitRefresh(2, 0.0f) == 2 && host.fitRefresh(0, 1.0f) == 0);
+}
+
+/* A flow the DSP has no room for is made as large as it holds, in the picture's shape. */
+static void room() {
+    const auto fits = [](VkExtent2D frame, uint32_t percent, bool lsfg4, uint32_t w, uint32_t h) {
+        const VkExtent2D got = host.fit(frame, {frame.width * percent / 100, frame.height * percent / 100}, lsfg4);
+        assert(got.width == w && got.height == h);
+    };
+    const VkExtent2D tablet{3040, 1904}, fullHd{1920, 1080};
+    char why[192];
+    assert(NpuHost::flowRoom(false) == -1);
+    // no probe has met this DSP: 8 MB and four contexts
+    fits(fullHd, 80, true, 1280, 720);
+    fits(fullHd, 80, false, 0, 0);
+    assert(NpuHost::flowRoom(true) == -1);
+
+    dspContexts = 4;
+    dspVtcm = 8 << 20;
+    assert(NpuHost::probe("/dsp", "", why, sizeof why, NpuHost::kCapabilityOnly) == LSFG_NPU_LOCAL_OK);
+    fits(tablet, 80, false, 2058, 1288);
+    assert(NpuHost::flowRoom(false) == 67);
+    fits(tablet, 60, false, 0, 0);
+    const int asked = roomsAsked;
+    for (int i = 0; i < 100; i++) fits(tablet, 60, false, 0, 0);
+    assert(roomsAsked == asked);
+    fits(fullHd, 60, true, 0, 0);
+    fits(fullHd, 100, true, 1280, 720);
+    assert(NpuHost::flowRoom(true) == 66 && NpuHost::flowRoom(false) == 100);
+
+    dspVtcm = 4 << 20;
+    assert(NpuHost::probe("/dsp", "", why, sizeof why) == LSFG_NPU_LOCAL_OK);
+    fits(fullHd, 100, true, 768, 432);
+    assert(NpuHost::flowRoom(true) == 40);
+
+    // a probe that meets no DSP says nothing about its memory
+    dspVtcm = 0;
+    assert(NpuHost::probe("/dsp", "", why, sizeof why) == LSFG_NPU_LOCAL_OK);
+    fits(fullHd, 100, true, 768, 432);
 }
 
 /* Tier 1: LSFG_NPU_PLAN_F16 zero-conversion, direct-compose (queuedImage skips copy), direct ring (no queueOut copy), queuePeek, detach forget. */
@@ -1518,6 +1567,7 @@ int main(int argc, char** argv) {
     else if (name == "off") off();
     else if (name == "between") between();
     else if (name == "fit") fit();
+    else if (name == "room") room();
     else if (name == "unopened") unopened();
     else if (name == "nodll") nodll();
     else if (name == "lsfg4") lsfg4();

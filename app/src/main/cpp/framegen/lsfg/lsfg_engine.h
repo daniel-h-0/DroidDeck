@@ -77,7 +77,7 @@ public:
     NpuHost& npu() { return npu_; }
 
 private:
-    float effectiveFlowScale(uint32_t width, uint32_t height) const;
+    float effectiveFlowScale(uint32_t width) const;
 
     // LSFG 4 runs when asked for and the imported DLL has it; LSFG 3.1 otherwise. On the GPU chain4_ is all
     // of LSFG 4; on the NPU chain_ has its two GPU passes.

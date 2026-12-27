@@ -66,6 +66,7 @@
     <string name="lsfg_npu_failed">Motorul NPU nu a pornit</string>
     <string name="lsfg_npu_lower_flow">Memorie insuficientă pentru generarea cadrelor cu NPU. Încearcă să reduci scara fluxului la %1$d%%. Este posibil să fie nevoie de la fel de multă memorie.</string>
     <string name="lsfg_npu_lower_resolution">Memorie insuficientă pentru generarea cadrelor cu NPU. Încearcă să reduci rezoluția jocului.</string>
+    <string name="lsfg_npu_flow_room">La rezoluția acestui joc, NPU are memorie pentru o scară a fluxului de %1$d%%. Setările mai mari rulează la această valoare.</string>
     <string name="lsfg_npu_hud_hold_title">Fixare HUD (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Protejează elementele statice ale HUD împotriva distorsionării folosind modelul neuronal BacterIA pe NPU.</string>
     <string name="lsfg_flow_scale">Scara fluxului %1$d%%</string>

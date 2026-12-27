@@ -2,6 +2,7 @@ package com.droiddeck.launcher.gpu
 
 import android.content.Context
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import com.droiddeck.launcher.R
 import java.io.File
 import java.io.FileNotFoundException
@@ -47,6 +48,7 @@ object LsfgNpu {
 
     private val reportLock = Any()
     private var state = State.NONE
+    @Volatile private var dspAsked = false
     @Volatile internal var reportGeneration = 0L
         private set
 
@@ -88,6 +90,29 @@ object LsfgNpu {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (!prefs.contains(KEY_STATUS)) return null
         return Check(State(prefs.getInt(KEY_STATUS, UNCHECKED), prefs.getString(KEY_DETAIL, null).orEmpty()), prefs.getLong(KEY_AT, 0L))
+    }
+
+    /** Asks the DSP once how much it holds: a game can start before any menu has checked the NPU. */
+    fun learnDsp(context: Context) {
+        if (dspAsked) return
+        val status = try {
+            LsfgNative.nativeNpuStatus(dspDir(context).path, "", null, CAPABILITY_ONLY, false)
+        } catch (t: Throwable) {
+            NO_TRANSPORT
+        }
+        dspAsked = status != BUSY
+    }
+
+    @VisibleForTesting
+    internal fun forgetDsp() {
+        dspAsked = false
+    }
+
+    /** The largest flow scale, in percent, that the NPU has memory for at the running game's resolution; null while unknown. */
+    internal fun flowRoom(lsfg4: Boolean): Int? = try {
+        LsfgNative.nativeNpuFlowRoom(lsfg4).takeIf { it >= 0 }
+    } catch (t: Throwable) {
+        null
     }
 
     // Only a capability check opens a DSP session and may decode Lossless.dll.

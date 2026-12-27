@@ -27,9 +27,6 @@ constexpr float kFlowScaleSteps = 20.0f;
 // On an Adreno 740 at 348 MHz LSFG 4's analysis takes 15.2 ms per real frame at 60% motion and
 // 6.7 ms at 30% with the coarsest level dropped.
 constexpr float kLsfg4FlowScaleMax = 0.30f;
-// On the NPU its working memory is the limit: 8 MB hold LSFG 4 up to a flow of 1280 across and 1280x720 pixels.
-constexpr float kLsfg4NpuFlowWidth  = 1280.0f;
-constexpr float kLsfg4NpuFlowPixels = 1280.0f * 720.0f;
 
 VkImageMemoryBarrier makeTransition(VkImage image, VkAccessFlags srcAccess,
                                     VkAccessFlags dstAccess, VkImageLayout oldLayout,
@@ -170,19 +167,12 @@ void Engine::setGuestExtent(uint32_t width, uint32_t height) {
     peakGuestExtent_.height = std::max(peakGuestExtent_.height, height);
 }
 
-float Engine::effectiveFlowScale(uint32_t width, uint32_t height) const {
-    float preset = flowScale_;
-    if (wantLsfg4() && !npuOn_) {
-        preset = std::min(preset, kLsfg4FlowScaleMax);
-    } else if (wantLsfg4() && width && height) {
-        preset = std::min({preset, kLsfg4NpuFlowWidth / (float)width,
-                           std::sqrt(kLsfg4NpuFlowPixels / ((float)width * (float)height))});
-    }
+float Engine::effectiveFlowScale(uint32_t width) const {
+    const float preset = wantLsfg4() && !npuOn_ ? std::min(flowScale_, kLsfg4FlowScaleMax) : flowScale_;
     if (width == 0 || peakGuestExtent_.width == 0) return preset;
     const float ratio = (float)peakGuestExtent_.width / (float)width;
     const float stepped = std::ceil(ratio * kFlowScaleSteps) / kFlowScaleSteps;
-    // What the NPU's memory holds comes before the least scale.
-    return std::clamp(std::min(stepped, preset), std::min(preset, kFlowScaleMin), kFlowScaleMax);
+    return std::clamp(std::min(stepped, preset), kFlowScaleMin, kFlowScaleMax);
 }
 
 bool Engine::needsRebuild(uint32_t width, uint32_t height, VkFormat format) const {
@@ -191,7 +181,7 @@ bool Engine::needsRebuild(uint32_t width, uint32_t height, VkFormat format) cons
         || built4_ != wantLsfg4()
         || builtExtent_.width != width || builtExtent_.height != height
         || builtFormat_ != format
-        || builtFlowScale_ != effectiveFlowScale(width, height)
+        || builtFlowScale_ != effectiveFlowScale(width)
         || builtNpu_ != npuOn_
         || builtFit_.width != fitNow_.width || builtFit_.height != fitNow_.height;
 }
@@ -202,12 +192,16 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
     const bool lsfg4 = wantLsfg4();
     npuOn_ = npu_.enabled();
     fitNow_ = VkExtent2D{};
-    if (npuOn_) {
-        // The engine may have offered another flow size than the one this chain would ask for.
-        const float asked = effectiveFlowScale(width, height);
+    // The DSP's memory, or the engine's own offer, may call for another flow size than this chain would ask for.
+    const auto fitFlow = [&](bool model4) {
+        const float asked = effectiveFlowScale(width);
         fitNow_ = npu_.fit(VkExtent2D{width, height},
                            VkExtent2D{std::max(1u, (uint32_t)((float)width * asked)),
-                                      std::max(1u, (uint32_t)((float)height * asked))});
+                                      std::max(1u, (uint32_t)((float)height * asked))},
+                           model4);
+    };
+    if (npuOn_) {
+        fitFlow(lsfg4);
     } else if (!npu_.detach()) {
         (void)chain_.release();
         unavailable_ = true;
@@ -219,7 +213,7 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
         return chain_ && chain_->Valid();
     }
 
-    float scale = effectiveFlowScale(width, height);
+    float scale = effectiveFlowScale(width);
 
     if (!npu_.detach()) {
         (void)chain_.release();
@@ -248,7 +242,8 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
             chain_.reset();
             chain4_.reset();
             lsfg4Failed_ = true;
-            scale = effectiveFlowScale(width, height);
+            scale = effectiveFlowScale(width);
+            if (npuOn_) fitFlow(false);
         }
     }
     if (!built4_ && !makeChain(false)) {

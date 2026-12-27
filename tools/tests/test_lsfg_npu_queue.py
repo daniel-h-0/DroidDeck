@@ -166,8 +166,9 @@ class LsfgNpuQueueTest(unittest.TestCase):
         include = ['-I', str(tmp), '-idirafter', str(headers)]
         cls.binary = tmp / 'queue'
         for command in ([cc, '-std=gnu11', '-g', '-c', str(LSFG / 'npu/lsfg_npu_pipe.c'), '-o', str(tmp / 'pipe.o')],
+                        [cc, '-std=gnu11', '-g', '-c', str(LSFG / 'npu/lsfg_npu_vtcm.c'), '-o', str(tmp / 'vtcm.o')],
                         [cxx, '-std=c++17', '-g', '-Wall', '-Wextra', '-Wno-unused-parameter', '-UNDEBUG', '-Dclock_gettime=test_clock', *include,
-                         str(tmp / 'lsfg_npu_host.cpp'), str(tmp / 'lsfg_npu_queue_harness.cpp'), str(tmp / 'pipe.o'),
+                         str(tmp / 'lsfg_npu_host.cpp'), str(tmp / 'lsfg_npu_queue_harness.cpp'), str(tmp / 'pipe.o'), str(tmp / 'vtcm.o'),
                          '-pthread', '-o', str(cls.binary)]):
             built = subprocess.run(command, capture_output=True, text=True)
             if built.returncode:
@@ -200,6 +201,9 @@ class LsfgNpuQueueTest(unittest.TestCase):
 
     def test_no_more_images_are_asked_for_than_the_panel_has_refreshes(self):
         self.check('fit')
+
+    def test_a_flow_is_no_larger_than_the_dsp_has_room_for(self):
+        self.check('room')
 
     def test_an_engine_that_does_not_open_is_reported(self):
         self.check('unopened')

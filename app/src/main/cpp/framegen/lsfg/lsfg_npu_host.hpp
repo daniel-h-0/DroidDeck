@@ -57,6 +57,9 @@ public:
     static constexpr int kCapabilityOnly = -1;
     static int probe(const char* dspDir, const char* paramsDir, char* reason, size_t n, int liveFlow = 0, bool lsfg4 = false);
     static void gameChanged();
+    // The largest flow scale, in percent, that this process's DSP has room for with the frames now shown, from any
+    // thread. -1: no probe has met a DSP, or no frame has come yet.
+    static int flowRoom(bool lsfg4);
     void setFlowPercent(int percent);
 
     void init(const Device& device) { device_ = &device; }
@@ -66,8 +69,9 @@ public:
     void configureBudget(uint32_t multiplier, uint32_t targetRate, float refreshHz);
     bool enabled() const;
 
-    // The flow size the engine offered for a chain of this size that asked for `asked` ({0, 0}: none)
-    VkExtent2D fit(VkExtent2D extent, VkExtent2D asked) const;
+    // The flow size for a chain of this size in place of `asked`: what the DSP's memory has room for, or what the
+    // engine offered ({0, 0}: `asked` itself)
+    VkExtent2D fit(VkExtent2D extent, VkExtent2D asked, bool lsfg4);
     void ensure(LsfgChain* chain, VkExtent2D extent, const LsfgShaders& shaders, VkFormat format) {
         if (chain_ == chain || refused_ == chain) return;
         shaders_ = &shaders;
@@ -201,6 +205,9 @@ private:
     lsfg_npu_xfer x_{};
 
     VkExtent2D fit_{}, fitFor_{}, fitAsked_{};
+    VkExtent2D held_{}, heldAsked_{};
+    bool heldLsfg4_{};
+    unsigned heldProbes_{};
 
     bool inside_{}, insideAsked_{};
     bool pending_{}, pendingAsked_{};

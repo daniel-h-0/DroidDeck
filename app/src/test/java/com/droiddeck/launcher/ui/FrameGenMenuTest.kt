@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -109,6 +110,66 @@ class FrameGenMenuTest {
         }
         compose.onNodeWithText(resolution).assertDoesNotExist()
         compose.onNodeWithTag("setting-lsfg-npu").assertIsEnabled()
+    }
+
+    @Config(qualifiers = "en-rUS-w800dp-h600dp")
+    @Test fun scalesTheNpuHasNoMemoryForAreNamedAndStayPickable() {
+        val npu = mutableStateOf(true)
+        val room = mutableStateOf<Int?>(null)
+        val answer = mutableStateOf(LsfgNpu.State(LsfgNpu.OK))
+        val flow = mutableStateOf(60)
+        compose.setContent {
+            DroidDeckTheme {
+                Column {
+                    LsfgSettings(
+                        FrameGen.Mode(FrameGen.ENGINE_LSFG, 2, npu = npu.value), {}, flow.value, { flow.value = it }, true,
+                        answer.value, FrameGen.LSFG_MODEL_31, {}, flowRoom = room.value,
+                    )
+                }
+            }
+        }
+        val note = context.getString(R.string.lsfg_npu_flow_room, 66)
+        compose.onNodeWithText("the NPU has memory for a flow scale", substring = true).assertDoesNotExist()
+        compose.runOnIdle { room.value = 100 }
+        compose.onNodeWithText("the NPU has memory for a flow scale", substring = true).assertDoesNotExist()
+        compose.runOnIdle { room.value = 66 }
+        compose.onNodeWithText(note).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.lsfg_flow_scale, 100)).assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(100, flow.value) }
+
+        compose.runOnIdle { answer.value = LsfgNpu.State(LsfgNpu.FLOW_MEMORY) }
+        compose.onNodeWithText(context.getString(R.string.lsfg_npu_lower_flow, 60)).assertExists()
+        compose.runOnIdle { flow.value = 60 }
+        compose.onNodeWithText(context.getString(R.string.lsfg_npu_lower_resolution)).assertExists()
+
+        compose.runOnIdle { npu.value = false }
+        compose.onNodeWithText(note).assertDoesNotExist()
+    }
+
+    @Config(shadows = [ShadowLsfg::class])
+    @Test fun onlyTheRunningGamesMenuShowsWhatTheNpuHasRoomFor() {
+        ShadowLsfg.status = LsfgNpu.OK
+        ShadowLsfg.room = -1
+        val mode = FrameGen.Mode(FrameGen.ENGINE_LSFG, 2, npu = true)
+        val live = mutableStateOf<FrameGen.Profile?>(null)
+        compose.setContent {
+            DroidDeckTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    FrameGenMenu(
+                        mode = mode, lossless = Lossless.State(owned = true, ready = true), onPick = {},
+                        gameProfileId = "620", liveProfile = live.value,
+                    )
+                }
+            }
+        }
+        val note = context.getString(R.string.lsfg_npu_flow_room, 66)
+        compose.runOnIdle { live.value = FrameGen.Profile("620", mode, FrameGen.LSFG_MODEL_31) }
+        compose.waitUntil(10_000) { ShadowLsfg.roomsAsked > 0 }
+        compose.onNodeWithText(note).assertDoesNotExist()
+        ShadowLsfg.room = 66
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(note).fetchSemanticsNodes().isNotEmpty() }
+        compose.runOnIdle { live.value = null }
+        compose.onNodeWithText(note).assertDoesNotExist()
     }
 
     @Config(qualifiers = "zh-rCN-w411dp-h960dp")
@@ -222,6 +283,12 @@ class FrameGenMenuTest {
     class ShadowLsfg {
         companion object {
             @Volatile var status = LsfgNpu.OK
+            @Volatile var room = -1
+            @Volatile var roomsAsked = 0
+            @JvmStatic @Implementation fun nativeNpuFlowRoom(lsfg4: Boolean): Int {
+                roomsAsked++
+                return room
+            }
             @JvmStatic @Implementation fun __staticInitializer__() = Unit
             @JvmStatic @Implementation fun nativeNpuStatus(
                 dspDir: String, paramsDir: String, detail: Array<String?>, liveFlow: Int, lsfg4: Boolean,

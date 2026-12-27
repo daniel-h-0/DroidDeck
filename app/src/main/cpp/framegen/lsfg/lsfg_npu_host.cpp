@@ -72,6 +72,12 @@ unsigned g_connectGeneration = 0;
 std::atomic<double> g_closedSince{0};
 constexpr double kOpenMs = 10000.0;
 std::mutex g_gate;
+// The DSP that the last probe met, and the number of such probes.
+std::mutex g_dspLock;
+lsfg_npu_local_status g_dsp{};
+std::atomic<unsigned> g_dspProbes{0};
+// The size of the game frames, width in the upper half (0: none yet).
+std::atomic<uint64_t> g_frameSize{0};
 
 // The user's Lossless.dll is kept in the folder that holds the engine's own (files/lsfg, beside files/lsfg/npu).
 std::string dllBeside(const std::string& paramsDir) {
@@ -109,6 +115,27 @@ bool fileOf(int fd, uint64_t* dev, uint64_t* ino) {
     *dev = (uint64_t)st.st_dev;
     *ino = (uint64_t)st.st_ino;
     return true;
+}
+
+bool sameExtent(VkExtent2D a, VkExtent2D b) { return a.width == b.width && a.height == b.height; }
+
+// The flow of `asked`'s shape, no larger, that every worker of the DSP has room for ({0, 0}: none).
+VkExtent2D roomFor(VkExtent2D asked, bool lsfg4) {
+    lsfg_npu_local_status dsp;
+    {
+        std::lock_guard<std::mutex> lock(g_dspLock);
+        dsp = g_dsp;
+    }
+    if (!dsp.have_dsp) {
+        // Snapdragon 8 Gen 2's, until a probe has met this device's.
+        dsp.have_dsp = 1;
+        dsp.dsp.hvx128 = 4;
+        dsp.dsp.vtcm_bytes = 8 << 20;
+    }
+    VkExtent2D flow{};
+    lsfg_npu_local_flow_fits(&dsp, lsfg4 ? LSFG_NPU_MODEL_4 : LSFG_NPU_MODEL_3, asked.width, asked.height, &flow.width,
+                             &flow.height);
+    return flow;
 }
 
 bool engage() {
@@ -196,6 +223,13 @@ void NpuHost::gameChanged() {
     vkp_framegen_set_lsfg_game(g_gameGeneration.fetch_add(1) + 1);
 }
 
+int NpuHost::flowRoom(bool lsfg4) {
+    const uint64_t size = g_frameSize.load();
+    if (size == 0 || g_dspProbes.load() == 0) return -1;
+    const VkExtent2D frame{(uint32_t)(size >> 32), (uint32_t)size};
+    return (int)((uint64_t)roomFor(frame, lsfg4).width * 100 / frame.width);
+}
+
 void NpuHost::setFlowPercent(int percent) {
     if (flowPercent_ != percent && g_refusal.load().flow) {
         g_closedSince.store(nowMs());
@@ -228,6 +262,11 @@ int NpuHost::probe(const char* dspDir, const char* paramsDir, char* reason, size
     config.dsp_dir = dspDir;
     lsfg_npu_local_status status;
     lsfg_npu_local_probe(&config, &status);
+    if (status.have_dsp) {
+        std::lock_guard<std::mutex> dsp(g_dspLock);
+        g_dsp = status;
+        g_dspProbes.fetch_add(1);
+    }
     if (reason && n) std::snprintf(reason, n, "%s", status.reason);
     if (status.state == LSFG_NPU_LOCAL_FAILED && status.rc == EBUSY) return kBusy;
     if (status.state != LSFG_NPU_LOCAL_OK) return (int)status.state;
@@ -273,11 +312,20 @@ void NpuHost::setHudHold(bool on) {
     if (g_pipe) lsfg_npu_pipe_set_bacteria(g_pipe, on ? 1 : 0);
 }
 
-VkExtent2D NpuHost::fit(VkExtent2D extent, VkExtent2D asked) const {
-    const bool same = fit_.width && fitFor_.width == extent.width && fitFor_.height == extent.height
-        && ((fitAsked_.width == asked.width && fitAsked_.height == asked.height)
-            || (fit_.width == asked.width && fit_.height == asked.height));
-    return same ? fit_ : VkExtent2D{};
+VkExtent2D NpuHost::fit(VkExtent2D extent, VkExtent2D asked, bool lsfg4) {
+    g_frameSize.store((uint64_t)extent.width << 32 | extent.height);
+    const unsigned probes = g_dspProbes.load();
+    if (!sameExtent(heldAsked_, asked) || heldLsfg4_ != lsfg4 || heldProbes_ != probes) {
+        held_ = roomFor(asked, lsfg4);
+        heldAsked_ = asked;
+        heldLsfg4_ = lsfg4;
+        heldProbes_ = probes;
+        if (held_.width && !sameExtent(held_, asked))
+            NLOG("LSFG Native: the DSP has room for a %ux%u flow, not %ux%u", held_.width, held_.height, asked.width, asked.height);
+    }
+    const VkExtent2D flow = held_.width ? held_ : asked;
+    if (fit_.width && sameExtent(fitFor_, extent) && (sameExtent(fitAsked_, flow) || sameExtent(fit_, flow))) return fit_;
+    return sameExtent(flow, asked) ? VkExtent2D{} : flow;
 }
 
 uint32_t NpuHost::genCap() { return g_pipe ? (uint32_t)lsfg_npu_pipe_gen_cap(g_pipe) : 1; }

@@ -59,6 +59,11 @@ Java_com_droiddeck_launcher_gpu_LsfgNative_nativeNpuGameChanged(JNIEnv*, jclass)
 }
 
 extern "C" JNIEXPORT jint JNICALL
+Java_com_droiddeck_launcher_gpu_LsfgNative_nativeNpuFlowRoom(JNIEnv*, jclass, jboolean lsfg4) {
+    return (jint)lsfg::NpuHost::flowRoom(lsfg4 == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT jint JNICALL
 Java_com_droiddeck_launcher_gpu_LsfgNative_nativeNpuStatus(JNIEnv* env, jclass, jstring dspDir,
                                                        jstring paramsDir, jobjectArray detail, jint liveFlow,
                                                        jboolean lsfg4) {

@@ -181,7 +181,10 @@ object FrameGen {
         if (mode.engine != ENGINE_LSFG) return PreparedApply(mode)
         val status = Lossless.sync(context)
         val cachePath = Lossless.cacheFile(context)?.absolutePath
-        if (mode.npu) LsfgNpu.install(context)
+        if (mode.npu) {
+            LsfgNpu.install(context)
+            LsfgNpu.learnDsp(context)
+        }
         return PreparedApply(mode, status, cachePath)
     }
 

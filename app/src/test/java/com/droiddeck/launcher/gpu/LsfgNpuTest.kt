@@ -257,7 +257,25 @@ class LsfgNpuTest {
         companion object {
             @JvmStatic @Implementation fun __staticInitializer__() = Unit
             @JvmStatic @Implementation fun nativeNpuGameChanged() = Unit
+            val answers = ArrayDeque<Int>()
+            var flows = emptyList<Int>()
+            @JvmStatic @Implementation fun nativeNpuStatus(
+                dspDir: String, paramsDir: String, detail: Array<String?>?, liveFlow: Int, lsfg4: Boolean,
+            ): Int {
+                flows = flows + liveFlow
+                return answers.removeFirst()
+            }
         }
+    }
+
+    @Config(shadows = [ShadowLsfg::class])
+    @Test fun theDspIsAskedForItsMemoryOnceAProcessAndAgainOnlyAfterBusy() {
+        LsfgNpu.forgetDsp()
+        ShadowLsfg.flows = emptyList()
+        ShadowLsfg.answers.addAll(listOf(-1, LsfgNpu.OK))
+        repeat(4) { LsfgNpu.learnDsp(context) }
+        assertEquals(listOf(-1, -1), ShadowLsfg.flows)
+        assertEquals("not checked", LsfgNpu.report(context))
     }
 
     @Config(shadows = [ShadowCompositor::class, ShadowLsfg::class])
