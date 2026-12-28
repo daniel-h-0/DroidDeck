@@ -97,7 +97,7 @@ Engine::~Engine() {
 }
 
 bool Engine::wantLsfg4() const {
-    return model_ == kModelLsfg4 && !lsfg4Failed_ && shaders_ && shaders_->HasLsfg4();
+    return model_ == kModelLsfg4 && !lsfg4Failed_[npuOn_] && shaders_ && shaders_->HasLsfg4();
 }
 
 bool Engine::built() const {
@@ -133,7 +133,7 @@ void Engine::configure(uint32_t multiplier, uint32_t targetRate, float flowScale
     if (model != model_) {
         model_ = model;
         unavailable_ = false;
-        lsfg4Failed_ = false;
+        lsfg4Failed_[0] = lsfg4Failed_[1] = false;
         if (model_ == kModelLsfg4 && shaders_ && !shaders_->HasLsfg4() && !warnedNoLsfg4_) {
             warnedNoLsfg4_ = true;
             LSFG_LOGW("LSFG 4 needs Lossless Scaling 3.3 or later; running LSFG 3.1");
@@ -189,8 +189,8 @@ bool Engine::needsRebuild(uint32_t width, uint32_t height, VkFormat format) cons
 bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
     if (unavailable_ || !shaders_) return false;
     if (width == 0 || height == 0 || format == VK_FORMAT_UNDEFINED) return false;
-    const bool lsfg4 = wantLsfg4();
     npuOn_ = npu_.enabled();
+    const bool lsfg4 = wantLsfg4();
     fitNow_ = VkExtent2D{};
     // The DSP's memory, or the engine's own offer, may call for another flow size than this chain would ask for.
     const auto fitFlow = [&](bool model4) {
@@ -241,7 +241,7 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
             LSFG_LOGW("LSFG 4 chain build failed at %ux%u; running LSFG 3.1", width, height);
             chain_.reset();
             chain4_.reset();
-            lsfg4Failed_ = true;
+            lsfg4Failed_[npuOn_] = true;
             scale = effectiveFlowScale(width);
             if (npuOn_) fitFlow(false);
         }

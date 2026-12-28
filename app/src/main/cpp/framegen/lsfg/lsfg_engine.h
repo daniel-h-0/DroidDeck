@@ -95,7 +95,7 @@ private:
     std::unique_ptr<Lsfg4Chain>  chain4_;
     uint32_t       model_ = kModelLsfg31;
     bool           built4_{};
-    bool           lsfg4Failed_{};
+    bool           lsfg4Failed_[2]{};   // on the GPU, on the NPU: neither says anything about the other
     bool           warnedNoLsfg4_{};
     LsfgPacer      pacer_;
     ProbeGovernor  governor_;
