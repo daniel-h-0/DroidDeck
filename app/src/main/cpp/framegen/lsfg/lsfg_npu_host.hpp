@@ -72,12 +72,8 @@ public:
     // The flow size for a chain of this size in place of `asked`: what the DSP's memory has room for, or what the
     // engine offered ({0, 0}: `asked` itself)
     VkExtent2D fit(VkExtent2D extent, VkExtent2D asked, bool lsfg4);
-    void ensure(LsfgChain* chain, VkExtent2D extent, const LsfgShaders& shaders, VkFormat format) {
-        if (chain_ == chain || refused_ == chain) return;
-        shaders_ = &shaders;
-        format_ = format;
-        if (!attach(chain, extent)) refused_ = chain;
-    }
+    // Works with this chain. Without memory for that it is asked again every few seconds.
+    void ensure(LsfgChain* chain, VkExtent2D extent, const LsfgShaders& shaders, VkFormat format);
     void forgetTargets() { bacVk_.forgetTargets(); }
     // False when the GPU may still use the chain: then its owner must not destroy it.
     bool detach();
@@ -189,6 +185,7 @@ private:
 
     LsfgChain* chain_{};
     LsfgChain* refused_{};
+    double refusedUntilMs_{};
     VkExtent2D extent_{};
     Mem in_{}, out_{}, bacIn_{}, bacOut_{};
     RpcmemImport rpcMem_{};

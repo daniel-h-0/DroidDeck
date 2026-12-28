@@ -100,7 +100,11 @@ static VkResult createBuffer(VkDevice, const VkBufferCreateInfo* i, const VkAllo
 }
 static void destroyBuffer(VkDevice, VkBuffer b, const VkAllocationCallbacks*) { delete of(b); }
 static void requirements(VkDevice, VkBuffer b, VkMemoryRequirements* r) { *r = {of(b)->size, 1, 1}; }
+static int allocations, memoryFor = -1;   // the attempts, and those that succeed from now on (-1: all)
 static VkResult allocate(VkDevice, const VkMemoryAllocateInfo* i, const VkAllocationCallbacks*, VkDeviceMemory* m) {
+    allocations++;
+    if (memoryFor == 0) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    if (memoryFor > 0) memoryFor--;
     *m = (VkDeviceMemory)std::malloc(i->allocationSize);
     return VK_SUCCESS;
 }
@@ -634,7 +638,38 @@ static void lsfg4_shape() {
     chain.motion[10].extent.width++;
     host.ensure(&chain, extent, shaders, VK_FORMAT_R8G8B8A8_UNORM);
     assert(!host.queues() && !frame());
+    clockMs += 3600000;   // time does not change that
+    host.ensure(&chain, extent, shaders, VK_FORMAT_R8G8B8A8_UNORM);
     assert(said("the motion images have another size") == 1);
+}
+/* No memory for either exchange buffer, then for the second: frames go without generated ones, and once there is memory the
+ * same chain gets its buffers. */
+static void memory(bool l4) {
+    const auto again = [] { host.ensure(&chain, extent, shaders, VK_FORMAT_R8G8B8A8_UNORM); };
+    const VkImage images[3]{};
+    const VkImageView views[3]{};
+    host.detach();
+    if (l4) chain.UseLsfg4(66, 38);
+    allocations = 0;
+    for (int i = 0; i < 2; i++) {
+        memoryFor = i;
+        again();
+        assert(allocations == 1 + 2 * i && said("(no memory)") == 1 + i);
+        for (int f = 0; f < 300; f++) {   // 4.8 of the 5 seconds
+            assert(!frame());
+            assert(host.frame(VK_NULL_HANDLE, VK_NULL_HANDLE, count - 1, planned, true, false, images, views, 3, serial) == 0);
+            again();
+        }
+        assert(allocations == 1 + 2 * i && !host.queues());
+        clockMs += 300;
+    }
+    memoryFor = -1;
+    again();
+    assert(host.queues() && allocations == 5);
+    chain.shown = in.size();
+    run(20);
+    drain();
+    assert(generated.back() == 2);
 }
 static void lsfg4_dll() {
     char why[192];
@@ -1627,6 +1662,8 @@ int main(int argc, char** argv) {
     else if (name == "lsfg4_tier1") lsfg4_tier1();
     else if (name == "lsfg4_shape") lsfg4_shape();
     else if (name == "lsfg4_dll") lsfg4_dll();
+    else if (name == "memory") memory(false);
+    else if (name == "lsfg4_memory") memory(true);
     else if (name == "t1_direct") t1_direct();
     else if (name == "linear_mips") linear_mips();
     else if (name == "tier2") tier2();

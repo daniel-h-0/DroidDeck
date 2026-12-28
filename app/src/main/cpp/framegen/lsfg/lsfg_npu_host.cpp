@@ -71,6 +71,7 @@ unsigned g_connectGeneration = 0;
 // process's start, the first decoding of Lossless.dll and a retry.
 std::atomic<double> g_closedSince{0};
 constexpr double kOpenMs = 10000.0;
+constexpr double kNoMemoryMs = 5000.0;   // between two attempts at the exchange buffers
 std::mutex g_gate;
 // The DSP that the last probe met, and the number of such probes.
 std::mutex g_dspLock;
@@ -493,8 +494,16 @@ uint32_t NpuHost::generated(const lsfg_npu_answer& a, int asked) const {
     return a.sets > 0 ? (uint32_t)(lsfg4() ? asked : a.sets) : 0;
 }
 
+void NpuHost::ensure(LsfgChain* chain, VkExtent2D extent, const LsfgShaders& shaders, VkFormat format) {
+    if (chain_ == chain || (refused_ == chain && nowMs() < refusedUntilMs_)) return;
+    shaders_ = &shaders;
+    format_ = format;
+    if (!attach(chain, extent)) refused_ = chain;
+}
+
 bool NpuHost::attach(LsfgChain* chain, VkExtent2D extent) {
     detach();
+    refusedUntilMs_ = HUGE_VAL;
     if (!device_ || !chain || !enabled()) return false;
     VkDeviceSize in = 0, out = 0;
     x_.model = chain->IsLsfg4() ? LSFG_NPU_MODEL_4 : LSFG_NPU_MODEL_3;
@@ -541,6 +550,7 @@ bool NpuHost::attach(LsfgChain* chain, VkExtent2D extent) {
              shape ? "no memory" : "the motion images have another size");
         freeMem(in_);
         freeMem(out_);
+        if (shape) refusedUntilMs_ = nowMs() + kNoMemoryMs;
         return false;
     }
     for (int l = 0; l < levels_; l++) {

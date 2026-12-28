@@ -276,6 +276,10 @@ class LsfgNpuQueueTest(unittest.TestCase):
     def test_lsfg4_images_of_another_size_are_refused(self):
         self.check('lsfg4_shape')
 
+    def test_exchange_buffers_without_memory_are_tried_again(self):
+        self.check('memory')
+        self.check('lsfg4_memory')
+
     def test_the_dll_is_checked_for_the_model_in_use(self):
         self.check('lsfg4_dll')
 
