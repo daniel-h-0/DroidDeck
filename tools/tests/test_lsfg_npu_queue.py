@@ -87,6 +87,7 @@ public:
     bool linearMips{}, linearQueuedMips{};
     int queuedGenCalls{};
     uint32_t drawn{};
+    int step{}, picture{}, generate{};   // the order of the recorded commands: the last image copied, a frame's first generate pass
     LsfgChain() {
         for (int s = 0; s < 2; s++)
             for (int i = 0; i < 7; i++) flow[s][i].extent = {std::max(1u, 64u >> i), std::max(1u, 32u >> i)};
@@ -149,9 +150,12 @@ public:
         for (size_t l = 0; l < 7; l++) Draw(FlowLevel(l, n), l);
     }
     void SetTarget(const Device&, size_t, size_t, uint32_t, VkImageView) {}
-    void DispatchGenerate(VkCommandBuffer, uint64_t, size_t, size_t, uint32_t, VkImage, VkExtent2D) {}
-    void DispatchGenerateQueued(const Device&, VkCommandBuffer, size_t, size_t, size_t, VkImage, VkImageView, VkExtent2D) {
+    void DispatchGenerate(VkCommandBuffer, uint64_t, size_t, size_t g, uint32_t, VkImage, VkExtent2D) {
+        if (g == 0) generate = ++step;
+    }
+    void DispatchGenerateQueued(const Device&, VkCommandBuffer, size_t, size_t, size_t g, VkImage, VkImageView, VkExtent2D) {
         queuedGenCalls++;
+        if (g == 0) generate = ++step;
     }
 };
 }

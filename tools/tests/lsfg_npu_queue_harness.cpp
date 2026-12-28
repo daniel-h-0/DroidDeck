@@ -137,6 +137,7 @@ static void toImage(VkCommandBuffer, VkBuffer b, VkImage to, VkImageLayout, uint
     assert(r->bufferOffset % 4 == 0 && r->bufferOffset % (ch * bytes) == 0 && r->bufferRowLength >= r->imageExtent.width);
     const uint8_t* at = of(b)->mem + r->bufferOffset;
     pictures++;
+    chain.picture = ++chain.step;
     pictured[k] = at[0];
     for (uint32_t y = 0; y < r->imageExtent.height; y++)
         for (uint32_t x = 0; x < r->imageExtent.width * ch * bytes; x++)
@@ -387,10 +388,22 @@ static std::vector<uint32_t> generated; // the generated frames before each
 static std::vector<uint64_t> in;
 static std::vector<uint8_t> drew;       // the byte of level 0 in the pyramid of each
 
+/* A pyramid that is copied for the service is drawn anew. (With linear memory there is no copy: lsfg4_linear counts them.) */
+static void drewAnew(uint32_t drawn, int copies) {
+    assert(chain.linearQueuedMips || chain.drawn == drawn + (toBufferCalls != copies ? 1 : 0));
+}
+/* LSFG 4's generated frames are made from the answer to one pyramid, which is in the images before they are drawn. */
+static void madeFrom(uint8_t picture) {
+    for (int k = 0; k < LSFG_NPU_L4_OUTS; k++) assert(pictured[k] == answerByte(picture, k));
+    assert(chain.picture < chain.generate);
+}
 static bool frame() {
     const uint64_t n = count++;
+    const uint32_t drawn = chain.drawn;
+    const int copies = toBufferCalls;
     clockMs += 16;
     if (!host.queueFrame(VK_NULL_HANDLE, VK_NULL_HANDLE, n, planned, true, 3, ++serial)) return false;
+    drewAnew(drawn, copies);
     in.push_back(n);
     drew.push_back((uint8_t)(chain.drawn * 8));
     return true;
@@ -404,8 +417,7 @@ static void take(bool makeRoom) {
         generated.push_back(host.queueOut(VK_NULL_HANDLE, images, views, 3, &real, &e));
         assert(out.size() < in.size() && e.width == extent.width);
         assert(real == chain.Queued((size_t)(chain.shown++ % NpuHost::kFlights)).Handle());   // the oldest frame's picture
-        // LSFG 4's generated frames are made from the answer to this frame's own pyramid
-        for (int k = 0; chain.lsfg4 && generated.back() && k < LSFG_NPU_L4_OUTS; k++) assert(pictured[k] == answerByte(drew[out.size()], k));
+        if (chain.lsfg4 && generated.back()) madeFrom(drew[out.size()]);
         out.push_back(in[out.size()]);
     }
 }
@@ -563,7 +575,7 @@ static void lsfg4() {
 static void lsfg4_linear() {
     lsfg4Chain(true);
     lsfg4Run(20);
-    assert(toBufferCalls == 0);
+    assert(toBufferCalls == 0 && chain.drawn == 20);
 }
 static void lsfg4_waited() {
     const VkImage images[3]{};
@@ -571,13 +583,14 @@ static void lsfg4_waited() {
     lsfg4Chain();
     canQueue = 0;
     for (int i = 0; i < 20; i++) {
-        const int before = pictures;
-        const uint8_t last = (uint8_t)(chain.drawn * 8);   // the frame before this one, whose answer is shown now
+        const int before = pictures, copies = toBufferCalls;
+        const uint32_t drawn = chain.drawn;
         const uint32_t ng = 1 + (uint32_t)i % 3;   // the number each frame asked for, not the next one's
         const uint32_t shown = host.frame(VK_NULL_HANDLE, VK_NULL_HANDLE, count++, ng, true, false, images, views, 3, ++serial);
         assert(shown == (i < 3 ? shown : 1 + (uint32_t)(i - 1) % 3));
         assert(pictures == before + (shown ? LSFG_NPU_L4_OUTS : 0));
-        for (int k = 0; shown && k < LSFG_NPU_L4_OUTS; k++) assert(pictured[k] == answerByte(last, k));
+        drewAnew(drawn, copies);
+        if (shown) madeFrom((uint8_t)(drawn * 8));   // the frame before this one
         host.frameDone();
         clockMs += 16;
     }
