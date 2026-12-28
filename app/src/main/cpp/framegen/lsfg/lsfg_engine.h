@@ -67,7 +67,7 @@ public:
     void configureNpu(bool on, const char* dspDir, const char* paramsDir) {
         const bool was = npu_.enabled();
         npu_.configure(on, dspDir, paramsDir);
-        if (npu_.enabled() != was) unavailable_ = false;
+        if (npu_.enabled() != was) unavailable_ = lsfg4Failed_ = false;   // each has a chain of its own
     }
     bool npuActive() const { return npuOn_; }
     uint32_t npuFrame(VkCommandBuffer cmd, VkImage source, uint32_t planned, const VkImage* images,
@@ -97,7 +97,7 @@ private:
     std::unique_ptr<Lsfg4Chain>  chain4_;
     uint32_t       model_ = kModelLsfg31;
     bool           built4_{};
-    bool           lsfg4Failed_[2]{};   // on the GPU, on the NPU: neither says anything about the other
+    bool           lsfg4Failed_{};      // until the model or the NPU option changes
     bool           warnedNoLsfg4_{};
     LsfgPacer      pacer_;
     ProbeGovernor  governor_;

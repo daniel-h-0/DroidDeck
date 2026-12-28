@@ -139,8 +139,8 @@ struct NpuHost {
 #include "lsfg_engine.h"
 using namespace lsfg;
 /* main.cpp <chains that cannot be built, or -> <steps>: each step sets the NPU (n, g), the model (3, 4), makes it unknown whether
- * the GPU is through with its work (u), or changes nothing (.), and prepares two frames. Prints the chains that each step built,
- * and "off" when there is none to generate with. */
+ * the GPU is through with its work (u), or changes nothing (.), and prepares one frame. Prints the chains that each frame built,
+ * and "off" when it has none to generate with. */
 int main(int, char** argv) {
     for (char* b = std::strtok(argv[1], ","); b; b = std::strtok(nullptr, ",")) broken.push_back(b);
     Engine engine;
@@ -152,8 +152,7 @@ int main(int, char** argv) {
         if (*step == 'u') engine.npu().settled = false;
         engine.configure(2, 0, 0.8f, 120, model);
         asked.clear();
-        bool ready = true;
-        for (int frame = 0; frame < 2; frame++) ready = engine.prepare(1920, 1080, VK_FORMAT_R8G8B8A8_UNORM);
+        const bool ready = engine.prepare(1920, 1080, VK_FORMAT_R8G8B8A8_UNORM);
         std::printf("%c", *step);
         for (const std::string& a : asked) std::printf(" %s", a.c_str());
         std::printf("%s\n", ready ? "" : " off");
@@ -201,11 +200,13 @@ class LsfgEngineFallbackTest(unittest.TestCase):
     def test_lsfg4_is_tried_on_the_npu_when_the_gpu_could_not_run_it(self):
         self.assertEqual(self.built('gpu4', 'g.n.'), ['g gpu4 gpu3', '.', 'n npu4', '.'])
 
-    def test_a_chain_that_failed_is_tried_again_only_for_a_new_choice_of_model(self):
-        self.assertEqual(self.built('npu4', 'ngn34'), ['n npu4 npu3', 'g gpu4', 'n npu3', '3', '4 npu4 npu3'])
+    def test_a_chain_that_failed_is_tried_again_only_for_a_new_choice_of_model_or_npu(self):
+        self.assertEqual(self.built('npu4', 'n.nn3.4.g.n.'),
+                         ['n npu4 npu3', '.', 'n', 'n', '3', '.', '4 npu4 npu3', '.', 'g gpu4', '.', 'n npu4 npu3', '.'])
 
     def test_generation_comes_back_when_neither_chain_could_be_built_for_the_npu(self):
-        self.assertEqual(self.built('npu4,npu3', 'n.g.n'), ['n npu4 npu3 off', '. off', 'g gpu4', '.', 'n npu3 off'])
+        self.assertEqual(self.built('npu4,npu3', 'n.g.n.'),
+                         ['n npu4 npu3 off', '. off', 'g gpu4', '.', 'n npu4 npu3 off', '. off'])
         self.assertEqual(self.built('gpu4,gpu3', 'g.n.'), ['g gpu4 gpu3 off', '. off', 'n npu4', '.'])
 
     def test_nothing_is_built_while_the_gpu_may_still_use_the_last_chain(self):
