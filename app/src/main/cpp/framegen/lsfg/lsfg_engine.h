@@ -65,7 +65,9 @@ public:
     // Motion estimation on the Hexagon compute DSP (lsfg_npu_host.hpp). npuActive is the option as prepare() last
     // read it; npuFrame then takes the place of process() and generateInto() for one compositor frame.
     void configureNpu(bool on, const char* dspDir, const char* paramsDir) {
+        const bool was = npu_.enabled();
         npu_.configure(on, dspDir, paramsDir);
+        if (npu_.enabled() != was) unavailable_ = false;
     }
     bool npuActive() const { return npuOn_; }
     uint32_t npuFrame(VkCommandBuffer cmd, VkImage source, uint32_t planned, const VkImage* images,

@@ -254,7 +254,10 @@ void vkp_framegen_set_lsfg_npu(int on, const char *dsp_dir, const char *params_d
     changed |= replace_text(&g_npu_params_dir, params_dir);
     pthread_mutex_unlock(&g_lock);
     on = on ? 1 : 0;
-    if (atomic_exchange(&g_lsfg_npu, on) != on || changed) atomic_store(&g_cfg_dirty, 1);
+    const int switched = atomic_exchange(&g_lsfg_npu, on) != on;
+    /* The NPU has a chain of its own: one that could not be built says nothing about the GPU's. */
+    if (switched) atomic_fetch_add(&g_flow_gen, 1);
+    if (switched || changed) atomic_store(&g_cfg_dirty, 1);
 }
 
 void vkp_framegen_set_lsfg_npu_hud_hold(int on) {

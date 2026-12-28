@@ -21,7 +21,8 @@ PREAMBLE = r'''
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
-static _Atomic int g_cfg_dirty, g_lsfg_npu, g_lsfg_npu_hud_hold;
+static _Atomic int g_cfg_dirty, g_lsfg_npu, g_lsfg_npu_hud_hold, g_flow_gen, g_cache_gen;
+static _Atomic int g_failed_kind = -1, g_failed_cache_gen = -1, g_failed_flow_gen = -1;
 static char *g_npu_dsp_dir, *g_npu_params_dir;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 '''
@@ -39,16 +40,22 @@ int main(void) {
     vkp_framegen_set_lsfg_npu(0, "/data/dsp", "/data/params");
     assert(!taken());
 
+    /* a chain that could not be built is tried again when the option changes, and not before */
+    const int lsfg = 0;
+    mark_failed(lsfg, atomic_load(&g_cache_gen), atomic_load(&g_flow_gen));
+    vkp_framegen_set_lsfg_npu(0, "/data/dsp", "/data/params");
+    assert(!taken() && start_failed_for(lsfg));
     vkp_framegen_set_lsfg_npu(7, "/data/dsp", "/data/params");
-    assert(taken() && atomic_load(&g_lsfg_npu) == 1);
+    assert(taken() && atomic_load(&g_lsfg_npu) == 1 && !start_failed_for(lsfg));
+    mark_failed(lsfg, atomic_load(&g_cache_gen), atomic_load(&g_flow_gen));
     vkp_framegen_set_lsfg_npu(1, "/data/dsp", "/data/params");
-    assert(!taken());
+    assert(!taken() && start_failed_for(lsfg));
 
     vkp_framegen_set_lsfg_npu(1, "/data/dsp", "/other/params");
-    assert(taken() && !strcmp(g_npu_params_dir, "/other/params"));
+    assert(taken() && !strcmp(g_npu_params_dir, "/other/params") && start_failed_for(lsfg));
 
     vkp_framegen_set_lsfg_npu(0, NULL, NULL);
-    assert(taken() && !atomic_load(&g_lsfg_npu) && !g_npu_dsp_dir && !g_npu_params_dir);
+    assert(taken() && !atomic_load(&g_lsfg_npu) && !g_npu_dsp_dir && !g_npu_params_dir && !start_failed_for(lsfg));
     vkp_framegen_set_lsfg_npu(0, NULL, NULL);
     assert(!taken());
 
@@ -172,6 +179,7 @@ class LsfgNpuSettingTest(unittest.TestCase):
             self.skipTest('A host C compiler is required')
         source = SOURCE.read_text()
         code = (PREAMBLE + function(source, 'replace_text') + '\n'
+                + function(source, 'start_failed_for') + '\n' + function(source, 'mark_failed') + '\n'
                 + function(source, 'vkp_framegen_set_lsfg_npu') + '\n'
                 + function(source, 'vkp_framegen_set_lsfg_npu_hud_hold') + CHECKS)
         with tempfile.TemporaryDirectory(prefix='droiddeck-lsfg-npu-setting-') as tmp:

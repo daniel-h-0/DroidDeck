@@ -109,11 +109,11 @@ namespace lsfg {
 class LsfgChain;
 class LsfgShaders;
 struct NpuHost {
-    bool on{};
+    bool on{}, settled = true;
     void init(const Device&) {}
     void configure(bool enable, const char*, const char*) { on = enable; }
     bool enabled() const { return on; }
-    bool detach() { return true; }
+    bool detach() { return settled; }
     void release() {}
     void ensure(LsfgChain*, VkExtent2D, const LsfgShaders&, VkFormat) {}
     VkExtent2D fit(VkExtent2D, VkExtent2D, bool) { return {}; }
@@ -138,8 +138,9 @@ struct NpuHost {
 #include "lsfg_chain.hpp"
 #include "lsfg_engine.h"
 using namespace lsfg;
-/* main.cpp <chains that cannot be built, or -> <steps>: each step sets the NPU (n, g), the model (3, 4) or changes nothing (.),
- * and prepares two frames. Prints the chains that each step built. */
+/* main.cpp <chains that cannot be built, or -> <steps>: each step sets the NPU (n, g), the model (3, 4), makes it unknown whether
+ * the GPU is through with its work (u), or changes nothing (.), and prepares two frames. Prints the chains that each step built,
+ * and "off" when there is none to generate with. */
 int main(int, char** argv) {
     for (char* b = std::strtok(argv[1], ","); b; b = std::strtok(nullptr, ",")) broken.push_back(b);
     Engine engine;
@@ -148,13 +149,14 @@ int main(int, char** argv) {
     for (const char* step = argv[2]; *step; step++) {
         if (*step == 'n' || *step == 'g') engine.configureNpu(*step == 'n', "", "");
         if (*step == '3' || *step == '4') model = *step == '4' ? kModelLsfg4 : kModelLsfg31;
+        if (*step == 'u') engine.npu().settled = false;
         engine.configure(2, 0, 0.8f, 120, model);
         asked.clear();
-        for (int frame = 0; frame < 2; frame++)
-            if (!engine.prepare(1920, 1080, VK_FORMAT_R8G8B8A8_UNORM)) return 3;
+        bool ready = true;
+        for (int frame = 0; frame < 2; frame++) ready = engine.prepare(1920, 1080, VK_FORMAT_R8G8B8A8_UNORM);
         std::printf("%c", *step);
         for (const std::string& a : asked) std::printf(" %s", a.c_str());
-        std::printf("\n");
+        std::printf("%s\n", ready ? "" : " off");
     }
 }
 ''',
@@ -201,6 +203,13 @@ class LsfgEngineFallbackTest(unittest.TestCase):
 
     def test_a_chain_that_failed_is_tried_again_only_for_a_new_choice_of_model(self):
         self.assertEqual(self.built('npu4', 'ngn34'), ['n npu4 npu3', 'g gpu4', 'n npu3', '3', '4 npu4 npu3'])
+
+    def test_generation_comes_back_when_neither_chain_could_be_built_for_the_npu(self):
+        self.assertEqual(self.built('npu4,npu3', 'n.g.n'), ['n npu4 npu3 off', '. off', 'g gpu4', '.', 'n npu3 off'])
+        self.assertEqual(self.built('gpu4,gpu3', 'g.n.'), ['g gpu4 gpu3 off', '. off', 'n npu4', '.'])
+
+    def test_nothing_is_built_while_the_gpu_may_still_use_the_last_chain(self):
+        self.assertEqual(self.built('-', 'nugn.'), ['n npu4', 'u', 'g off', 'n off', '. off'])
 
 
 if __name__ == '__main__':
