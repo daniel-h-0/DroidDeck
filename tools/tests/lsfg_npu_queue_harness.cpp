@@ -35,6 +35,7 @@ static std::atomic<int> signalled[kPlaces + 1], waiting[kPlaces + 1];
 static uint64_t sent, finished;
 static int supported = 1, supportedAsked, canQueue = 1, settles, lastFence;
 static int copyImageCalls, toBufferCalls, forgotImages;
+static LsfgChain chain;
 static int shaderModulesCreated, computeDispatches;
 static uintptr_t nextVkHandle = 0x100;
 /* What the host and the worker logged: the budget case reads it. */
@@ -113,18 +114,18 @@ static void unmap(VkDevice, VkDeviceMemory) {}
 static void barrier(VkCommandBuffer, VkPipelineStageFlags, VkPipelineStageFlags, VkDependencyFlags, uint32_t,
                     const VkMemoryBarrier*, uint32_t, const VkBufferMemoryBarrier*, uint32_t, const VkImageMemoryBarrier*) {}
 static void copyImage(VkCommandBuffer, VkImage, VkImageLayout, VkImage, VkImageLayout, uint32_t, const VkImageCopy*) { copyImageCalls++; }
-/* LSFG 4's pyramid images (ids 1000 and 2000 on) read as their level's byte, and a copy into one of the generate pass's (3000 on)
- * notes the byte that fills it: -1 for a copy of anything else. */
+/* LSFG 4's pyramid images (ids 1000 and 2000 on) read as the byte that their frame drew, and a copy into one of the generate
+ * pass's (3000 on) notes the byte that fills it: -1 for a copy of anything else. */
 static int pictured[LSFG_NPU_L4_OUTS], pictures;
-static uint8_t mipByte(uint32_t level) { return (uint8_t)(0x20 + level); }
 static void toBuffer(VkCommandBuffer, VkImage from, VkImageLayout, VkBuffer b, uint32_t, const VkBufferImageCopy* r) {
     toBufferCalls++;
     const uintptr_t id = (uintptr_t)from;
     if (id < 1000 || id >= 3000) return;
+    const LsfgImage& image = id < 2000 ? chain.flow[0][id - 1000] : chain.levels[(id - 2000) / 10][id % 10];
     const uint32_t pitch = (r->bufferRowLength ? r->bufferRowLength : r->imageExtent.width) * 4;
     assert(r->bufferOffset + (VkDeviceSize)pitch * r->imageExtent.height <= of(b)->size);
     for (uint32_t y = 0; y < r->imageExtent.height; y++)
-        std::memset(of(b)->mem + r->bufferOffset + (size_t)y * pitch, mipByte((uint32_t)(id % 10)), r->imageExtent.width * 4u);
+        std::memset(of(b)->mem + r->bufferOffset + (size_t)y * pitch, image.byte, r->imageExtent.width * 4u);
 }
 static void toImage(VkCommandBuffer, VkBuffer b, VkImage to, VkImageLayout, uint32_t, const VkBufferImageCopy* r) {
     const uintptr_t id = (uintptr_t)to;
@@ -192,9 +193,8 @@ struct lsfg_npu {
     int t2_last_gen;
     uint32_t model;
 };
-/* What LSFG 4's service answers a frame's number with, in image k. */
-static uint8_t answerByte(uint32_t number, int k) { return (uint8_t)(number * 11 + (uint32_t)k); }
-static std::atomic<int> mipBase{-1};   // the byte of level 0 in the frames' pyramids; -1: mipByte's, a byte a level
+/* What LSFG 4's service answers a pyramid with, in image k: `picture` is the byte of its level 0. */
+static uint8_t answerByte(uint8_t picture, int k) { return (uint8_t)(picture / 8 * 11 + k); }
 static std::vector<uint32_t> models;   // the engines asked for
 static std::atomic<int> failNext, opened, openable{1};
 static std::atomic<int> advertiseF16{0}, advertiseTier2{0}, advertiseBacteria{0}, refuseT2Map{0}, timeoutT2Map{0}, goneT2Map{0}, advertiseThreads{4};
@@ -205,6 +205,8 @@ static uint32_t history;
 static int dspContexts, roomsAsked;   // the DSP a probe meets (no VTCM: none)
 static int64_t dspVtcm;
 extern "C" {
+/* lsfg_npu_local.c's own lsfg_npu_local_flow_fits */
+int engine_flow_fits(const lsfg_npu_local_status* st, uint32_t model, uint32_t w, uint32_t h, uint32_t* ow, uint32_t* oh);
 void lsfg_npu_local_config_init(lsfg_npu_local_config* c) { std::memset(c, 0, sizeof *c); }
 int lsfg_npu_local_probe(const lsfg_npu_local_config*, lsfg_npu_local_status* s) {
     std::memset(s, 0, sizeof *s);
@@ -215,8 +217,7 @@ int lsfg_npu_local_probe(const lsfg_npu_local_config*, lsfg_npu_local_status* s)
 }
 int lsfg_npu_local_flow_fits(const lsfg_npu_local_status* st, uint32_t model, uint32_t w, uint32_t h, uint32_t* ow, uint32_t* oh) {
     roomsAsked++;
-    lsfg_npu_vtcm_largest(model, w, h, st->dsp.hvx128, st->dsp.vtcm_bytes, ow, oh);
-    return lsfg_npu_vtcm_workers(model, w, h, st->dsp.hvx128, st->dsp.vtcm_bytes) > 0;
+    return engine_flow_fits(st, model, w, h, ow, oh);
 }
 int lsfg_npu_local_check_dll(const lsfg_npu_local_config*, char*, size_t) { return 0; }   // every Lossless.dll is refused
 int lsfg_npu_local_check_dll_l4(const lsfg_npu_local_config*, char*, size_t) { return 1; }
@@ -334,10 +335,10 @@ int lsfg_npu_send_ts(lsfg_npu* n, uint32_t plan, uint32_t frame, uint32_t ts, ui
     numbers.push_back(frame);
     if (n->model == LSFG_NPU_MODEL_4) {
         assert(plan == LSFG_NPU_PLAN_L4 && ts == 0);
+        const uint8_t picture = n->mem[n->layout.l4_mip[0].off];
         for (int l = 0; n->layout.l4_mip[l].w; l++) {
             const lsfg_npu_region& r = n->layout.l4_mip[l];
-            const uint8_t want = mipBase >= 0 ? n->mem[n->layout.l4_mip[0].off] : mipByte((uint32_t)l);
-            assert(mipBase < 0 || (want >= mipBase && want < mipBase + kPlaces));
+            const uint8_t want = (uint8_t)(picture / 8 * 8 + l);   // every level is of the same frame
             for (uint32_t y = 0; y < r.h; y++)
                 for (uint32_t x = 0; x < r.w * 4; x++) assert(n->mem[r.off + y * lsfg_npu_l4_pitch(r.w, 4) + x] == want);
         }
@@ -345,7 +346,7 @@ int lsfg_npu_send_ts(lsfg_npu* n, uint32_t plan, uint32_t frame, uint32_t ts, ui
             const lsfg_npu_region& r = n->layout.l4_out[k];
             const uint32_t pitch = lsfg_npu_l4_pitch(r.w, r.ch * r.bytes);
             std::memset(n->mem + r.off, 0xee, (size_t)pitch * r.h);
-            for (uint32_t y = 0; y < r.h; y++) std::memset(n->mem + r.off + y * pitch, answerByte(frame, k), r.w * r.ch * r.bytes);
+            for (uint32_t y = 0; y < r.h; y++) std::memset(n->mem + r.off + y * pitch, answerByte(picture, k), r.w * r.ch * r.bytes);
         }
         return 1;
     }
@@ -376,7 +377,6 @@ void lsfg_npu_close(lsfg_npu* n) { delete[] n->mem; delete n; }
 
 /* ---------- the cases ---------- */
 static Device device;
-static LsfgChain chain;
 static LsfgShaders shaders;
 static NpuHost host;
 static const VkExtent2D extent{64, 32};
@@ -385,12 +385,14 @@ static uint32_t serial, planned = 2;
 static std::vector<uint64_t> out;       // the numbers of the frames shown, in order
 static std::vector<uint32_t> generated; // the generated frames before each
 static std::vector<uint64_t> in;
+static std::vector<uint8_t> drew;       // the byte of level 0 in the pyramid of each
 
 static bool frame() {
     const uint64_t n = count++;
     clockMs += 16;
     if (!host.queueFrame(VK_NULL_HANDLE, VK_NULL_HANDLE, n, planned, true, 3, ++serial)) return false;
     in.push_back(n);
+    drew.push_back((uint8_t)(chain.drawn * 8));
     return true;
 }
 static void take(bool makeRoom) {
@@ -402,6 +404,8 @@ static void take(bool makeRoom) {
         generated.push_back(host.queueOut(VK_NULL_HANDLE, images, views, 3, &real, &e));
         assert(out.size() < in.size() && e.width == extent.width);
         assert(real == chain.Queued((size_t)(chain.shown++ % NpuHost::kFlights)).Handle());   // the oldest frame's picture
+        // LSFG 4's generated frames are made from the answer to this frame's own pyramid
+        for (int k = 0; chain.lsfg4 && generated.back() && k < LSFG_NPU_L4_OUTS; k++) assert(pictured[k] == answerByte(drew[out.size()], k));
         out.push_back(in[out.size()]);
     }
 }
@@ -519,10 +523,7 @@ static void motion() {
 static void lsfg4Chain(bool linear = false) {
     host.detach();
     chain.UseLsfg4(66, 38);
-    if (linear) {
-        chain.EnableLinearQueued();
-        mipBase = 0x40;
-    }
+    if (linear) chain.EnableLinearQueued();
     host.ensure(&chain, extent, shaders, VK_FORMAT_R8G8B8A8_UNORM);
     assert(host.queues());
 }
@@ -541,7 +542,6 @@ static void lsfg4Run(int frames) {
         assert(generated.back() == (i == 0 ? 0u : planned));
         assert(chain.queuedGenCalls == passes + (int)generated.back());
         assert(pictures == before + (generated.back() ? LSFG_NPU_L4_OUTS : 0));
-        for (int k = 0; generated.back() && k < LSFG_NPU_L4_OUTS; k++) assert(pictured[k] == answerByte(numbers.back(), k));
     }
 }
 static void lsfg4() {
@@ -572,11 +572,12 @@ static void lsfg4_waited() {
     canQueue = 0;
     for (int i = 0; i < 20; i++) {
         const int before = pictures;
+        const uint8_t last = (uint8_t)(chain.drawn * 8);   // the frame before this one, whose answer is shown now
         const uint32_t ng = 1 + (uint32_t)i % 3;   // the number each frame asked for, not the next one's
         const uint32_t shown = host.frame(VK_NULL_HANDLE, VK_NULL_HANDLE, count++, ng, true, false, images, views, 3, ++serial);
         assert(shown == (i < 3 ? shown : 1 + (uint32_t)(i - 1) % 3));
         assert(pictures == before + (shown ? LSFG_NPU_L4_OUTS : 0));
-        for (int k = 0; shown && k < LSFG_NPU_L4_OUTS; k++) assert(pictured[k] == answerByte(numbers.back(), k));
+        for (int k = 0; shown && k < LSFG_NPU_L4_OUTS; k++) assert(pictured[k] == answerByte(last, k));
         host.frameDone();
         clockMs += 16;
     }
@@ -840,6 +841,9 @@ static void room() {
     assert(NpuHost::probe("/dsp", "", why, sizeof why) == LSFG_NPU_LOCAL_OK);
     fits(fullHd, 100, true, 768, 432);
     assert(NpuHost::flowRoom() == 40);
+    // no size of this shape has room for four workers, and all of it has for three
+    fits({1928, 64}, 100, true, 0, 0);
+    assert(NpuHost::flowRoom() == 100);
 
     // a probe that meets no DSP says nothing about its memory
     dspVtcm = 0;

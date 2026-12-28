@@ -1,6 +1,7 @@
 """The queue of frames for the compute DSP: lsfg_npu_host.cpp and the engine's worker as they are, without a GPU or a DSP."""
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -30,6 +31,7 @@ public:
     VkExtent2D extent{};
     uintptr_t id{};
     VkImageLayout layout{};
+    uint8_t byte{};
     bool linearHost{};
     uint32_t rowPitch{};
     std::vector<uint8_t> linearBuf;
@@ -84,6 +86,7 @@ public:
     uint32_t queueDrops{};
     bool linearMips{}, linearQueuedMips{};
     int queuedGenCalls{};
+    uint32_t drawn{};
     LsfgChain() {
         for (int s = 0; s < 2; s++)
             for (int i = 0; i < 7; i++) flow[s][i].extent = {std::max(1u, 64u >> i), std::max(1u, 32u >> i)};
@@ -100,7 +103,7 @@ public:
                 uint32_t w = levels[i][l].extent.width * (lsfg4 ? 4 : 1), h = levels[i][l].extent.height;
                 levels[i][l].linearHost = true;
                 levels[i][l].rowPitch = (w + 63u) & ~63u;
-                levels[i][l].linearBuf.assign((size_t)levels[i][l].rowPitch * h, (uint8_t)(0x40 + i));
+                levels[i][l].linearBuf.assign((size_t)levels[i][l].rowPitch * h, 0);
             }
     }
     // LSFG 4's images for a flow of w x h: levels rounded up, and the 11 the generate pass reads.
@@ -132,8 +135,19 @@ public:
     LsfgImage& QueuedLevel(size_t s, size_t l) { return levels[s][l]; }
     bool MakeQueue(const Device&, const LsfgShaders&, VkFormat) { return true; }
     void DropQueue() { ++queueDrops; }
-    void DispatchQueued(VkCommandBuffer, size_t) {}
-    void DispatchMipmaps(VkCommandBuffer, uint64_t) {}
+    // Each frame's pyramid has bytes of its own: the frame in the upper five bits, the level in the lower three.
+    void Draw(LsfgImage& image, size_t level) {
+        image.byte = (uint8_t)(drawn * 8 + level);
+        std::fill(image.linearBuf.begin(), image.linearBuf.end(), image.byte);
+    }
+    void DispatchQueued(VkCommandBuffer, size_t s) {
+        ++drawn;
+        for (size_t l = 0; l < 7; l++) Draw(levels[s][l], l);
+    }
+    void DispatchMipmaps(VkCommandBuffer, uint64_t n) {
+        ++drawn;
+        for (size_t l = 0; l < 7; l++) Draw(FlowLevel(l, n), l);
+    }
     void SetTarget(const Device&, size_t, size_t, uint32_t, VkImageView) {}
     void DispatchGenerate(VkCommandBuffer, uint64_t, size_t, size_t, uint32_t, VkImage, VkExtent2D) {}
     void DispatchGenerateQueued(const Device&, VkCommandBuffer, size_t, size_t, size_t, VkImage, VkImageView, VkExtent2D) {
@@ -143,6 +157,13 @@ public:
 }
 ''',
 }
+
+
+def engine_function(file, name):
+    found = re.search(rf'^int {name}\(.*?^}}\n', (LSFG / 'npu' / file).read_text(encoding='utf-8'), re.M | re.S)
+    if not found:
+        raise AssertionError(f'{file} has no {name}')
+    return found[0]
 
 
 class LsfgNpuQueueTest(unittest.TestCase):
@@ -163,12 +184,19 @@ class LsfgNpuQueueTest(unittest.TestCase):
         for file in ('lsfg_npu_host.hpp', 'lsfg_npu_host.cpp', 'lsfg_bacteria_vk.hpp', 'lsfg_bacteria_spv.hpp'):
             shutil.copy(LSFG / file, tmp)
         shutil.copy(Path(__file__).with_name('lsfg_npu_queue_harness.cpp'), tmp)
+        # The flow sizes are the engine's own answer. The rest of these two files needs a DSP.
+        (tmp / 'fits.c').write_text(
+            '#include "npu/lsfg_npu_engine.h"\n#include "npu/lsfg_npu_local.h"\n#include "npu/lsfg_npu_vtcm.h"\n'
+            + engine_function('lsfg_npu_engine.c', 'lsfg_npu_engine_workers')
+            + '#define lsfg_npu_local_flow_fits engine_flow_fits\n'
+            + engine_function('lsfg_npu_local.c', 'lsfg_npu_local_flow_fits'), encoding='utf-8')
         include = ['-I', str(tmp), '-idirafter', str(headers)]
         cls.binary = tmp / 'queue'
         for command in ([cc, '-std=gnu11', '-g', '-c', str(LSFG / 'npu/lsfg_npu_pipe.c'), '-o', str(tmp / 'pipe.o')],
                         [cc, '-std=gnu11', '-g', '-c', str(LSFG / 'npu/lsfg_npu_vtcm.c'), '-o', str(tmp / 'vtcm.o')],
+                        [cc, '-std=gnu11', '-g', '-I', str(tmp), '-c', str(tmp / 'fits.c'), '-o', str(tmp / 'fits.o')],
                         [cxx, '-std=c++17', '-g', '-Wall', '-Wextra', '-Wno-unused-parameter', '-UNDEBUG', '-Dclock_gettime=test_clock', *include,
-                         str(tmp / 'lsfg_npu_host.cpp'), str(tmp / 'lsfg_npu_queue_harness.cpp'), str(tmp / 'pipe.o'), str(tmp / 'vtcm.o'),
+                         str(tmp / 'lsfg_npu_host.cpp'), str(tmp / 'lsfg_npu_queue_harness.cpp'), str(tmp / 'pipe.o'), str(tmp / 'vtcm.o'), str(tmp / 'fits.o'),
                          '-pthread', '-o', str(cls.binary)]):
             built = subprocess.run(command, capture_output=True, text=True)
             if built.returncode:
