@@ -205,6 +205,9 @@ class LsfgNpuQueueTest(unittest.TestCase):
     def test_a_flow_is_no_larger_than_the_dsp_has_room_for(self):
         self.check('room')
 
+    def test_an_offered_flow_is_for_its_own_model(self):
+        self.check('offered')
+
     def test_an_engine_that_does_not_open_is_reported(self):
         self.check('unopened')
 

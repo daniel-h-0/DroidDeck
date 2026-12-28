@@ -109,8 +109,8 @@ object LsfgNpu {
     }
 
     /** The largest flow scale, in percent, that the NPU has memory for at the running game's resolution; null while unknown. */
-    internal fun flowRoom(lsfg4: Boolean): Int? = try {
-        LsfgNative.nativeNpuFlowRoom(lsfg4).takeIf { it >= 0 }
+    internal fun flowRoom(): Int? = try {
+        LsfgNative.nativeNpuFlowRoom().takeIf { it >= 0 }
     } catch (t: Throwable) {
         null
     }

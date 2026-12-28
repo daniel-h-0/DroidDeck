@@ -282,7 +282,8 @@ lsfg_npu* lsfg_npu_local_open(void*, uint32_t w, uint32_t h, uint32_t model) {
 }
 static int helloResult = 1;
 int lsfg_npu_ready(lsfg_npu*) { return helloResult; }
-void lsfg_npu_offer(const lsfg_npu*, uint32_t* w, uint32_t* h) { *w = *h = 0; }
+static VkExtent2D offer;   // the flow size a refusing service has instead
+void lsfg_npu_offer(const lsfg_npu*, uint32_t* w, uint32_t* h) { *w = offer.width; *h = offer.height; }
 const lsfg_npu_msg* lsfg_npu_layout(const lsfg_npu* n) { return &n->layout; }
 uint8_t* lsfg_npu_mem(const lsfg_npu* n) { return n->mem; }
 int lsfg_npu_mem_fd(const lsfg_npu*) { return -1; }
@@ -798,34 +799,64 @@ static void room() {
     };
     const VkExtent2D tablet{3040, 1904}, fullHd{1920, 1080};
     char why[192];
-    assert(NpuHost::flowRoom(false) == -1);
+    assert(NpuHost::flowRoom() == -1);
     // no probe has met this DSP: 8 MB and four contexts
     fits(fullHd, 80, true, 1280, 720);
     fits(fullHd, 80, false, 0, 0);
-    assert(NpuHost::flowRoom(true) == -1);
+    assert(NpuHost::flowRoom() == -1);
 
     dspContexts = 4;
     dspVtcm = 8 << 20;
     assert(NpuHost::probe("/dsp", "", why, sizeof why, NpuHost::kCapabilityOnly) == LSFG_NPU_LOCAL_OK);
     fits(tablet, 80, false, 2058, 1288);
-    assert(NpuHost::flowRoom(false) == 67);
+    assert(NpuHost::flowRoom() == 67);
     fits(tablet, 60, false, 0, 0);
     const int asked = roomsAsked;
     for (int i = 0; i < 100; i++) fits(tablet, 60, false, 0, 0);
     assert(roomsAsked == asked);
+    // the menu's answer follows the picture's size and the model that runs, whatever the flow scale
     fits(fullHd, 60, true, 0, 0);
+    assert(NpuHost::flowRoom() == 66);
     fits(fullHd, 100, true, 1280, 720);
-    assert(NpuHost::flowRoom(true) == 66 && NpuHost::flowRoom(false) == 100);
+    assert(NpuHost::flowRoom() == 66);
+    fits(fullHd, 100, false, 0, 0);
+    assert(NpuHost::flowRoom() == 100);
+    fits({2560, 1440}, 50, false, 0, 0);
+    assert(NpuHost::flowRoom() == 84);
+    fits({1280, 720}, 100, false, 0, 0);
+    assert(NpuHost::flowRoom() == 100);
+    fits({2560, 1440}, 50, false, 0, 0);
+
+    // another game: its own frames answer, not the last ones of the game before it
+    NpuHost::gameChanged();
+    assert(NpuHost::flowRoom() == -1);
+    fits({2560, 1440}, 50, false, 0, 0);
+    assert(NpuHost::flowRoom() == -1);
+    appliedGame = requestedGame;
+    fits(fullHd, 100, true, 1280, 720);
+    assert(NpuHost::flowRoom() == 66);
 
     dspVtcm = 4 << 20;
     assert(NpuHost::probe("/dsp", "", why, sizeof why) == LSFG_NPU_LOCAL_OK);
     fits(fullHd, 100, true, 768, 432);
-    assert(NpuHost::flowRoom(true) == 40);
+    assert(NpuHost::flowRoom() == 40);
 
     // a probe that meets no DSP says nothing about its memory
     dspVtcm = 0;
     assert(NpuHost::probe("/dsp", "", why, sizeof why) == LSFG_NPU_LOCAL_OK);
     fits(fullHd, 100, true, 768, 432);
+}
+
+/* The flow size a service offers in place of the one it was asked for is for the model it was asked for. */
+static void offered() {
+    const auto fit = [](bool lsfg4) { return host.fit(extent, chain.FlowLevel(0).Extent(), lsfg4); };
+    assert(fit(false).width == 0 && fit(true).width == 0);
+    offer = {48, 24};
+    helloResult = -1;
+    assert(!frame());
+    assert(fit(false).width == 48 && fit(false).height == 24);
+    assert(fit(true).width == 0);
+    assert(fit(false).width == 48);
 }
 
 /* Tier 1: LSFG_NPU_PLAN_F16 zero-conversion, direct-compose (queuedImage skips copy), direct ring (no queueOut copy), queuePeek, detach forget. */
@@ -1568,6 +1599,7 @@ int main(int argc, char** argv) {
     else if (name == "between") between();
     else if (name == "fit") fit();
     else if (name == "room") room();
+    else if (name == "offered") offered();
     else if (name == "unopened") unopened();
     else if (name == "nodll") nodll();
     else if (name == "lsfg4") lsfg4();

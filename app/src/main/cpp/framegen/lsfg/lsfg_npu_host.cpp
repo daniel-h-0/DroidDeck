@@ -76,8 +76,10 @@ std::mutex g_gate;
 std::mutex g_dspLock;
 lsfg_npu_local_status g_dsp{};
 std::atomic<unsigned> g_dspProbes{0};
-// The size of the game frames, width in the upper half (0: none yet).
-std::atomic<uint64_t> g_frameSize{0};
+// What the DSP has room for with the frames now shown and the model that makes them, in percent of their size, and the
+// game they belong to.
+struct Room { unsigned generation; int percent; };
+std::atomic<Room> g_room{Room{0, -1}};
 
 // The user's Lossless.dll is kept in the folder that holds the engine's own (files/lsfg, beside files/lsfg/npu).
 std::string dllBeside(const std::string& paramsDir) {
@@ -223,11 +225,9 @@ void NpuHost::gameChanged() {
     vkp_framegen_set_lsfg_game(g_gameGeneration.fetch_add(1) + 1);
 }
 
-int NpuHost::flowRoom(bool lsfg4) {
-    const uint64_t size = g_frameSize.load();
-    if (size == 0 || g_dspProbes.load() == 0) return -1;
-    const VkExtent2D frame{(uint32_t)(size >> 32), (uint32_t)size};
-    return (int)((uint64_t)roomFor(frame, lsfg4).width * 100 / frame.width);
+int NpuHost::flowRoom() {
+    const Room room = g_room.load();
+    return room.generation == g_gameGeneration.load() ? room.percent : -1;
 }
 
 void NpuHost::setFlowPercent(int percent) {
@@ -313,18 +313,20 @@ void NpuHost::setHudHold(bool on) {
 }
 
 VkExtent2D NpuHost::fit(VkExtent2D extent, VkExtent2D asked, bool lsfg4) {
-    g_frameSize.store((uint64_t)extent.width << 32 | extent.height);
     const unsigned probes = g_dspProbes.load();
-    if (!sameExtent(heldAsked_, asked) || heldLsfg4_ != lsfg4 || heldProbes_ != probes) {
+    if (!sameExtent(heldFor_, extent) || !sameExtent(heldAsked_, asked) || heldLsfg4_ != lsfg4 || heldProbes_ != probes) {
         held_ = roomFor(asked, lsfg4);
+        heldPercent_ = probes ? (int)((uint64_t)roomFor(extent, lsfg4).width * 100 / extent.width) : -1;
+        heldFor_ = extent;
         heldAsked_ = asked;
         heldLsfg4_ = lsfg4;
         heldProbes_ = probes;
         if (held_.width && !sameExtent(held_, asked))
             NLOG("LSFG Native: the DSP has room for a %ux%u flow, not %ux%u", held_.width, held_.height, asked.width, asked.height);
     }
+    g_room.store({vkp_framegen_applied_lsfg_game(), heldPercent_});
     const VkExtent2D flow = held_.width ? held_ : asked;
-    if (fit_.width && sameExtent(fitFor_, extent) && (sameExtent(fitAsked_, flow) || sameExtent(fit_, flow))) return fit_;
+    if (fit_.width && fitLsfg4_ == lsfg4 && sameExtent(fitFor_, extent) && (sameExtent(fitAsked_, flow) || sameExtent(fit_, flow))) return fit_;
     return sameExtent(flow, asked) ? VkExtent2D{} : flow;
 }
 
@@ -680,6 +682,7 @@ bool NpuHost::engineReady() {
         fit_ = VkExtent2D{ow, oh};
         fitFor_ = extent_;
         fitAsked_ = VkExtent2D{x_.w[0], x_.h[0]};
+        fitLsfg4_ = lsfg4();
     }
     return ready;
 }

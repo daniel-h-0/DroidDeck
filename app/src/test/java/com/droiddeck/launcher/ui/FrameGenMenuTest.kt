@@ -167,7 +167,16 @@ class FrameGenMenuTest {
         compose.waitUntil(10_000) { ShadowLsfg.roomsAsked > 0 }
         compose.onNodeWithText(note).assertDoesNotExist()
         ShadowLsfg.room = 66
-        compose.waitUntil(10_000) { compose.onAllNodesWithText(note).fetchSemanticsNodes().isNotEmpty() }
+        fun shown(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        compose.waitUntil(10_000) { shown(note) }
+        // The game changes its resolution while the menu is open.
+        val smaller = context.getString(R.string.lsfg_npu_flow_room, 50)
+        ShadowLsfg.room = 50
+        compose.waitUntil(10_000) { shown(smaller) }
+        ShadowLsfg.room = 100
+        compose.waitUntil(10_000) { !shown(smaller) }
+        ShadowLsfg.room = 66
+        compose.waitUntil(10_000) { shown(note) }
         compose.runOnIdle { live.value = null }
         compose.onNodeWithText(note).assertDoesNotExist()
     }
@@ -285,7 +294,7 @@ class FrameGenMenuTest {
             @Volatile var status = LsfgNpu.OK
             @Volatile var room = -1
             @Volatile var roomsAsked = 0
-            @JvmStatic @Implementation fun nativeNpuFlowRoom(lsfg4: Boolean): Int {
+            @JvmStatic @Implementation fun nativeNpuFlowRoom(): Int {
                 roomsAsked++
                 return room
             }

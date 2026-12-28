@@ -57,9 +57,9 @@ public:
     static constexpr int kCapabilityOnly = -1;
     static int probe(const char* dspDir, const char* paramsDir, char* reason, size_t n, int liveFlow = 0, bool lsfg4 = false);
     static void gameChanged();
-    // The largest flow scale, in percent, that this process's DSP has room for with the frames now shown, from any
-    // thread. -1: no probe has met a DSP, or no frame has come yet.
-    static int flowRoom(bool lsfg4);
+    // The largest flow scale, in percent, that this process's DSP has room for with the frames now shown and the model
+    // that makes them, from any thread. -1: no probe has met a DSP, or this game has shown no frame yet.
+    static int flowRoom();
     void setFlowPercent(int percent);
 
     void init(const Device& device) { device_ = &device; }
@@ -205,9 +205,11 @@ private:
     lsfg_npu_xfer x_{};
 
     VkExtent2D fit_{}, fitFor_{}, fitAsked_{};
-    VkExtent2D held_{}, heldAsked_{};
+    bool fitLsfg4_{};
+    VkExtent2D held_{}, heldFor_{}, heldAsked_{};
     bool heldLsfg4_{};
     unsigned heldProbes_{};
+    int heldPercent_{-1};
 
     bool inside_{}, insideAsked_{};
     bool pending_{}, pendingAsked_{};

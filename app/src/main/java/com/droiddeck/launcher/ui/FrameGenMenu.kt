@@ -125,10 +125,10 @@ internal fun FrameGenMenu(
         onDispose { stop() }
     }
     val live = selectedEngine == FrameGen.ENGINE_LSFG && liveProfile?.matches(gameProfileId, mode, lsfgModel) == true
+    var flowRoom by remember(live && mode.npu, gameProfileId) { mutableStateOf<Int?>(null) }
     val npu = if (selectedEngine == FrameGen.ENGINE_LSFG) {
-        rememberLsfgNpuState(mode.npu, flowPercent, gameProfileId, live, lsfgModel)
+        rememberLsfgNpuState(mode.npu, flowPercent, gameProfileId, live, lsfgModel) { flowRoom = it }
     } else null
-    val flowRoom = rememberFlowRoom(live && mode.npu, gameProfileId, lsfgModel)
     val pickFlow: (Int) -> Unit = { percent ->
         FrameGen.setLsfgFlowPercent(context, percent)
         onLsfgFlowScale()
@@ -393,7 +393,9 @@ private fun LsfgModelRow(model: Int, losslessReady: Boolean, onPick: (Int) -> Un
 }
 
 @Composable
-private fun rememberLsfgNpuState(on: Boolean, percent: Int, game: String?, live: Boolean, model: Int): LsfgNpu.State {
+private fun rememberLsfgNpuState(
+    on: Boolean, percent: Int, game: String?, live: Boolean, model: Int, onFlowRoom: (Int?) -> Unit,
+): LsfgNpu.State {
     val app = LocalContext.current.applicationContext
     val liveFlow = if (live && on) percent else 0
     // A refused Lossless.dll that is replaced while the menu is open is checked again.
@@ -409,30 +411,13 @@ private fun rememberLsfgNpuState(on: Boolean, percent: Int, game: String?, live:
             }
             if (poll.generation != LsfgNpu.reportGeneration) poll = LsfgNpu.Poll(liveFlow)
             current = poll.current
+            if (liveFlow > 0) onFlowRoom(LsfgNpu.flowRoom())
             if (poll.finished) break
             // A clock and not an event: an engine that has not opened for ten seconds is one of the answers.
             delay(1000)
         }
     }
     return current
-}
-
-/** The largest flow scale the NPU has memory for in the running game; null while unknown. */
-@Composable
-private fun rememberFlowRoom(live: Boolean, game: String?, model: Int): Int? {
-    val app = LocalContext.current.applicationContext
-    var room by remember(live, game, model) { mutableStateOf<Int?>(null) }
-    LaunchedEffect(live, game, model) {
-        if (!live) return@LaunchedEffect
-        val lsfg4 = model == FrameGen.LSFG_MODEL_4 && withContext(Dispatchers.IO) { Lossless.hasLsfg4(app) }
-        while (true) {
-            room = LsfgNpu.flowRoom(lsfg4)
-            // Known from the game's first frame on.
-            if (room != null) break
-            delay(1000)
-        }
-    }
-    return room
 }
 
 @Composable
